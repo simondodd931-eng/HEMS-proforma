@@ -1,0 +1,426 @@
+<!DOCTYPE html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<meta name="theme-color" content="#c8102e">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="HEMS Proforma">
+<title>HEMS hospital proforma</title>
+<meta name="claude:search" content="An offline planning tool for a helicopter emergency medical service crew during major incidents. Enter the scene as a British National Grid reference or latitude and longitude, and it works out distance, track, flight time, ETA and fuel to each hospital pad, sorted nearest first. Laid out like the paper hospital proforma, with pads, trolley push, ambulance transfer, secondary pads and nearest fuel.">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#0e1116);--panel:light-dark(#f3f4f6,#161b22);--ink:light-dark(#111418,#e8eaed);--mute:light-dark(#5b636e,#9aa3ad);--line:light-dark(#d5d9df,#2d343d);--red:light-dark(#c8102e,#ff5a6e);--ok:light-dark(#0a7a3c,#3fd07f);--warn:light-dark(#a15c00,#ffb84d);--field:light-dark(#fff,#0b0e12)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif;overflow-x:clip}
+main{max-width:1320px;margin:0 auto;padding:0 16px 48px}
+h1,h2{line-height:1.1;margin:0}h2{font-size:20px}
+input,select,textarea,button{font:inherit;font-size:16px;color:inherit}
+input,select,textarea{background:var(--field);border:1px solid var(--line);border-radius:8px;padding:9px 10px;min-height:44px;width:100%}
+textarea{min-height:120px;font-family:ui-monospace,Consolas,monospace;font-size:14px}
+button{min-height:44px;padding:8px 14px;border-radius:8px;border:1px solid var(--line);background:var(--panel);cursor:pointer;font-weight:600}
+button.p{background:var(--red);border-color:var(--red);color:#fff}
+:focus-visible{outline:3px solid var(--red);outline-offset:2px}
+label{display:block;font-size:14px;color:var(--mute);font-weight:600}
+.scroll{overflow-x:auto}.note{font-size:13px;color:var(--mute)}
+.ok{color:var(--ok)}.bad{color:var(--red);font-weight:700}.warn{color:var(--warn);font-weight:700}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+
+<style>
+header{background:var(--red);color:#fff}
+header .in{max-width:1320px;margin:0 auto;padding:18px 16px 16px;display:flex;flex-wrap:wrap;gap:8px 24px;align-items:end;justify-content:space-between}
+header h1{font-size:clamp(28px,4vw,42px);font-weight:800}
+header p{margin:4px 0 0;opacity:.92;font-size:15px}
+.chips{display:flex;gap:8px;flex-wrap:wrap}.chips span{background:rgba(255,255,255,.18);border-radius:99px;padding:4px 12px;font-size:14px;font-weight:600}
+</style>
+<header><div class="in">
+  <div><h1>Hospital proforma</h1><p>Distances, tracks and flight times from scene to each hospital pad. Works offline.</p></div>
+  <div class="chips"><span id="acChip">AW109SP · 140 kt</span><span id="varChip">Tracks °T</span><span id="nightChip" hidden></span><span id="saveChip">Saved on this device</span><span id="offChip" hidden>Ready offline</span></div>
+</div></header>
+
+<style>
+.scene{display:grid;grid-template-columns:minmax(0,2.2fr) minmax(0,1fr) minmax(0,1fr) minmax(0,1.2fr);gap:12px;margin:18px 0 6px;align-items:end}
+.scene .big input{font-size:20px;font-weight:700;letter-spacing:.02em}
+.parsed{min-height:22px;font-size:14px;margin:4px 0 0}
+.row2{display:flex;gap:8px}.row2>*{flex:1}
+@media(max-width:820px){.scene{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}.scene .big,.scene>div:last-child{grid-column:1/-1}}
+</style>
+<main>
+<section class="scene" aria-label="Scene">
+  <div class="big"><label for="scene">Scene / departure point</label>
+    <input id="scene" placeholder="SU 41234 11234  or  51.0712, -1.4321  or  N51 04.27 W001 25.93" autocomplete="off" spellcheck="false">
+  </div>
+  <div><label for="windDir">Wind from °T</label><input id="windDir" type="number" inputmode="numeric" min="0" max="360" placeholder="e.g. 250"></div>
+  <div><label for="windSpd">Wind kt</label><input id="windSpd" type="number" inputmode="numeric" min="0" placeholder="0"></div>
+  <div><label for="lift">Lift time (local)</label><div class="row2"><input id="lift" type="time"><button id="nowBtn" type="button">Now</button></div></div>
+</section>
+<p class="parsed" id="sceneOut" aria-live="polite"></p>
+
+<style>
+.bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between;margin:18px 0 8px}
+.bar .r{display:flex;gap:8px;flex-wrap:wrap;align-items:center}.bar select{width:auto}
+table.pf{width:100%;border-collapse:collapse;font-size:15px}
+.pf th,.pf td{border:1px solid var(--line);padding:6px 8px;text-align:center;vertical-align:middle}
+.pf thead th{background:var(--panel);font-size:13px;line-height:1.2}
+.pf td.h{text-align:left;font-weight:700}.pf td.h small{display:block;font-weight:400;color:var(--mute);font-size:13px}
+.pf .num{font-variant-numeric:tabular-nums;white-space:nowrap}
+.pf .ft{font-size:20px;font-weight:800}
+.pf tr.first td{background:light-dark(#fff3f4,#2a1418)}
+.pf tr.unfit td{background:light-dark(#fde3e6,#3a1419)}.pf tr.unfit td:first-child{box-shadow:inset 6px 0 0 var(--red)}
+.pf tr.caution td{background:light-dark(#fff1d6,#33260c)}.pf tr.caution td:first-child{box-shadow:inset 6px 0 0 #e0a100}
+.flag{display:block;margin-top:5px;padding:3px 8px;border-radius:6px;font-size:13px;font-weight:800;line-height:1.3;white-space:normal}
+.flag.x{background:var(--red);color:#fff}.flag.w{background:#ffc23d;color:#1a1200}.flag.n{background:light-dark(#e3e8f4,#1e2738);color:light-dark(#22325a,#b9c8ee)}
+.sun{font-size:12px;color:var(--mute);font-weight:600;white-space:nowrap}
+.pf small{font-size:12px;font-weight:700;white-space:nowrap}
+.yn{display:inline-block;min-width:34px;padding:2px 6px;border-radius:6px;font-weight:700;font-size:14px}
+.yn.Y{background:light-dark(#dff5e8,#12301f);color:var(--ok)}.yn.N{background:light-dark(#fde3e6,#3a1419);color:var(--red)}
+.pf td.fu{text-align:left;font-size:14px}
+.pf button.e{min-height:36px;padding:4px 10px;font-size:14px}
+.empty{border:2px dashed var(--line);border-radius:12px;padding:28px;text-align:center}
+@media(max-width:600px){table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px;border-bottom:2px solid var(--line)}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:8.5em;text-align:start}.stack td::before{content:attr(data-lab);float:inline-start;width:8em;margin-inline-start:-8.5em;white-space:normal;color:var(--mute);font-size:13px}.stack td:empty{display:none}}
+</style>
+<div class="bar">
+  <h2>Hospitals, nearest first</h2>
+  <div class="r">
+    <label for="showN" style="display:inline">Show</label>
+    <select id="showN"><option value="7">7 rows</option><option value="10">10 rows</option><option value="999">All</option></select>
+    <button id="addBtn" class="p" type="button">Add hospital</button>
+    <button id="printBtn" type="button">Print</button>
+  </div>
+</div>
+<div id="tableWrap"></div>
+<p class="note" id="method"></p>
+
+<style>
+.two{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:24px;margin-top:28px}
+.card{background:var(--panel);border-radius:12px;padding:16px}
+.card h2{margin-bottom:12px}
+.g{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px}
+.res{margin-top:10px;font-size:18px;font-weight:700;min-height:28px}
+@media(max-width:820px){.two{grid-template-columns:minmax(0,1fr)}}
+</style>
+<div class="two">
+  <section class="card" aria-label="Point to point">
+    <h2>Point to point</h2>
+    <div class="g">
+      <div><label for="ppFrom">From</label><input id="ppFrom" placeholder="Grid ref or lat/long" spellcheck="false"></div>
+      <div><label for="ppTo">To</label><input id="ppTo" placeholder="Grid ref or lat/long" spellcheck="false"></div>
+    </div>
+    <div class="res" id="ppOut" aria-live="polite"></div>
+    <p class="note">Leave From empty to use the scene. Uses the wind and speed set here.</p>
+  </section>
+  <section class="card" aria-label="Aircraft settings">
+    <h2>Aircraft and planning</h2>
+    <div class="g">
+      <div><label for="tas">Planning TAS kt</label><input id="tas" type="number" inputmode="decimal" value="140"></div>
+      <div><label for="allow">Approach/landing min</label><input id="allow" type="number" inputmode="decimal" value="2"></div>
+      <div><label for="magVar">Mag variation °</label><input id="magVar" type="number" inputmode="decimal" value="0" step="0.1"></div>
+      <div><label for="varEW">Variation</label><select id="varEW"><option value="W">West</option><option value="E">East</option></select></div>
+      <div><label for="fob">Fuel on board kg</label><input id="fob" type="number" inputmode="decimal" placeholder="optional"></div>
+      <div><label for="burn">Burn kg/h</label><input id="burn" type="number" inputmode="decimal" placeholder="optional"></div>
+      <div><label for="reserve">Final reserve kg</label><input id="reserve" type="number" inputmode="decimal" placeholder="optional"></div>
+      <div><label for="nightDef">Night is</label><select id="nightDef"><option value="sun">Sunset to sunrise</option><option value="civil">Civil twilight (SERA)</option><option value="ss30">Sunset+30 / sunrise−30</option></select></div>
+      <div><label for="nightWarn">Warn before night, min</label><input id="nightWarn" type="number" inputmode="numeric" min="0" value="30"></div>
+      <div><label for="nightSort">At night, list</label><select id="nightSort"><option value="cap">Night-capable first</option><option value="time">By flight time only</option></select></div>
+    </div>
+    <p class="note">Set speed, burn and reserve to your operator's SOP figures. Fuel columns appear once burn is set. Sunrise and sunset are worked out on this device for each hospital's pad at its ETA (about 1 min accuracy). A site not marked night capable is flagged ✖ if the ETA is at night and ⚠ if it falls within the warning time before night. Set the night definition to match your ops manual.</p>
+  </section>
+</div>
+
+<section class="card" style="margin-top:24px" aria-label="Data">
+  <h2>Hospital list: backup and import</h2>
+  <div class="bar" style="margin-top:0;justify-content:flex-start">
+    <button id="expBtn" type="button">Download backup</button>
+    <button id="copyBtn" type="button">Copy backup</button>
+    <button id="impToggle" type="button">Import / paste list</button>
+    <button id="demoBtn" type="button">Load fictional demo rows</button>
+  </div>
+  <div id="imp" hidden>
+    <p class="note">Paste a backup (JSON) or CSV with a header row: name, location, pads, primary, trolley, ambulance, secondary, night, fuel, fuelLocation, notes. Yes/no columns accept Y/N. Imported rows are added to the list.</p>
+    <textarea id="impText" spellcheck="false"></textarea>
+    <div class="bar" style="justify-content:flex-start"><input id="impFile" type="file" accept=".json,.csv,.txt" style="width:auto"><button id="impBtn" class="p" type="button">Import</button><button id="wipeBtn" type="button">Delete all hospitals</button></div>
+  </div>
+  <p class="note" id="dataMsg" aria-live="polite">The list is kept in this browser on this device. Download a backup and keep it with the app file.</p>
+</section>
+
+<p class="note" style="margin-top:24px">Decision support only. Distances are great-circle on WGS84 from the positions entered; grid conversions use the OS Helmert transform (about 5 m). Check every position and figure against your charts and SOPs before flight.</p>
+</main>
+
+<style>
+dialog{border:0;border-radius:14px;padding:0;width:min(720px,96vw);background:var(--bg);color:var(--ink);box-shadow:0 20px 60px rgba(0,0,0,.4)}
+dialog::backdrop{background:rgba(0,0,0,.5)}
+dialog form{padding:18px}dialog h2{margin-bottom:12px}
+.dg{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px}
+.dg .w{grid-column:1/-1}
+.acts{display:flex;gap:8px;justify-content:space-between;margin-top:16px;flex-wrap:wrap}
+</style>
+<dialog id="dlg">
+  <form id="hForm" method="dialog">
+    <h2 id="dlgTitle">Hospital</h2>
+    <div class="dg">
+      <div class="w"><label for="fName">Hospital</label><input id="fName" required></div>
+      <div class="w"><label for="fLoc">Pad location (grid ref or lat/long)</label><input id="fLoc" required spellcheck="false"><p class="parsed" id="fLocOut"></p></div>
+      <div><label for="fPads">Total pads</label><input id="fPads" type="number" min="0" inputmode="numeric"></div>
+      <div><label for="fPrim">Primary pad</label><select id="fPrim"><option value="">–</option><option>Y</option><option>N</option></select></div>
+      <div><label for="fTrol">Trolley push</label><select id="fTrol"><option value="">–</option><option>Y</option><option>N</option></select></div>
+      <div><label for="fAmb">Ambulance transfer</label><select id="fAmb"><option value="">–</option><option>Y</option><option>N</option></select></div>
+      <div><label for="fSec">Secondary pad(s)</label><select id="fSec"><option value="">–</option><option>Y</option><option>N</option></select></div>
+      <div><label for="fNight">Night capable</label><select id="fNight"><option value="">–</option><option>Y</option><option>N</option></select></div>
+      <div><label for="fFuel">Nearest fuel</label><input id="fFuel" placeholder="Name"></div>
+      <div><label for="fFuelLoc">Fuel location</label><input id="fFuelLoc" placeholder="Grid ref or lat/long" spellcheck="false"></div>
+      <div class="w"><label for="fNotes">Notes</label><input id="fNotes" placeholder="e.g. secondary pad on playing field, PPR phone"></div>
+    </div>
+    <div class="acts">
+      <button id="delBtn" type="button">Delete</button>
+      <div style="display:flex;gap:8px"><button id="cancelBtn" type="button">Cancel</button><button class="p" type="submit">Save</button></div>
+    </div>
+  </form>
+</dialog>
+
+<style>
+@media print{
+  @page{size:A4 landscape;margin:10mm}
+  header,.bar .r,.two,.card,.note,#sceneOut,dialog,.pf .ed{display:none!important}
+  body{background:#fff;color:#000;font-size:12px}
+  .scene{display:block}.scene>div:not(.big){display:none}
+  .scene input{border:0;font-size:16px;padding:0;min-height:0}
+  .bar h2::before{content:"Hospital Proforma · "}
+  .pf th,.pf td{border:1px solid #000}.pf tr.first td{background:none}
+  .pf tr.unfit td,.pf tr.caution td,.flag{-webkit-print-color-adjust:exact;print-color-adjust:exact}
+  .yn{background:none!important;color:#000!important}
+}
+</style>
+
+
+<script>
+{
+/* ---------- Geodesy: OSGB36 National Grid <-> WGS84 (Ordnance Survey formulae) ---------- */
+const D=Math.PI/180,AIRY={a:6377563.396,b:6356256.909},WGS={a:6378137,b:6356752.314245};
+const F0=0.9996012717,LAT0=49*D,LON0=-2*D,N0=-100000,E0=400000;
+const Mf=(lat,a,b)=>{const n=(a-b)/(a+b),n2=n*n,n3=n2*n,dl=lat-LAT0,sl=lat+LAT0;
+  return b*F0*((1+n+1.25*n2+1.25*n3)*dl-(3*n+3*n2+21/8*n3)*Math.sin(dl)*Math.cos(sl)+(15/8*n2+15/8*n3)*Math.sin(2*dl)*Math.cos(2*sl)-35/24*n3*Math.sin(3*dl)*Math.cos(3*sl));};
+function enToOsgb(E,N){const{a,b}=AIRY,e2=1-b*b/(a*a);let lat=LAT0,M=0,k=0;
+  do{lat=(N-N0-M)/(a*F0)+lat;M=Mf(lat,a,b);}while(Math.abs(N-N0-M)>=1e-5&&++k<50);
+  const s=Math.sin(lat),c=Math.cos(lat),t=Math.tan(lat),t2=t*t,t4=t2*t2,t6=t4*t2;
+  const nu=a*F0/Math.sqrt(1-e2*s*s),rho=a*F0*(1-e2)/Math.pow(1-e2*s*s,1.5),eta2=nu/rho-1,sec=1/c;
+  const VII=t/(2*rho*nu),VIII=t/(24*rho*nu**3)*(5+3*t2+eta2-9*t2*eta2),IX=t/(720*rho*nu**5)*(61+90*t2+45*t4);
+  const X=sec/nu,XI=sec/(6*nu**3)*(nu/rho+2*t2),XII=sec/(120*nu**5)*(5+28*t2+24*t4),XIIA=sec/(5040*nu**7)*(61+662*t2+1320*t4+720*t6);
+  const dE=E-E0;return{lat:lat-VII*dE**2+VIII*dE**4-IX*dE**6,lon:LON0+X*dE-XI*dE**3+XII*dE**5-XIIA*dE**7};}
+function osgbToEn(lat,lon){const{a,b}=AIRY,e2=1-b*b/(a*a),s=Math.sin(lat),c=Math.cos(lat),t=Math.tan(lat),t2=t*t,t4=t2*t2;
+  const nu=a*F0/Math.sqrt(1-e2*s*s),rho=a*F0*(1-e2)/Math.pow(1-e2*s*s,1.5),eta2=nu/rho-1;
+  const I=Mf(lat,a,b)+N0,II=nu/2*s*c,III=nu/24*s*c**3*(5-t2+9*eta2),IIIA=nu/720*s*c**5*(61-58*t2+t4);
+  const IV=nu*c,V=nu/6*c**3*(nu/rho-t2),VI=nu/120*c**5*(5-18*t2+t4+14*eta2-58*t2*eta2),dL=lon-LON0;
+  return{E:E0+IV*dL+V*dL**3+VI*dL**5,N:I+II*dL**2+III*dL**4+IIIA*dL**6};}
+const toXYZ=(lat,lon,el)=>{const e2=1-el.b**2/el.a**2,s=Math.sin(lat),nu=el.a/Math.sqrt(1-e2*s*s);return[nu*Math.cos(lat)*Math.cos(lon),nu*Math.cos(lat)*Math.sin(lon),(1-e2)*nu*s];};
+const fromXYZ=([x,y,z],el)=>{const e2=1-el.b**2/el.a**2,p=Math.hypot(x,y);let lat=Math.atan2(z,p*(1-e2)),pr,k=0;
+  do{pr=lat;const s=Math.sin(lat),nu=el.a/Math.sqrt(1-e2*s*s);lat=Math.atan2(z+e2*nu*s,p);}while(Math.abs(lat-pr)>1e-12&&++k<20);return{lat,lon:Math.atan2(y,x)};};
+const helm=([x,y,z],k)=>{const tx=446.448*k,ty=-125.157*k,tz=542.060*k,s=-20.4894e-6*k,rx=.1502/3600*D*k,ry=.2470/3600*D*k,rz=.8421/3600*D*k;
+  return[tx+(1+s)*x-rz*y+ry*z,ty+rz*x+(1+s)*y-rx*z,tz-ry*x+rx*y+(1+s)*z];};
+const enToWgs=(E,N)=>{const o=enToOsgb(E,N),w=fromXYZ(helm(toXYZ(o.lat,o.lon,AIRY),1),WGS);return{lat:w.lat/D,lon:w.lon/D};};
+const wgsToEn=(lat,lon)=>{const o=fromXYZ(helm(toXYZ(lat*D,lon*D,WGS),-1),AIRY);return osgbToEn(o.lat,o.lon);};
+function gridToEn(str){const m=str.toUpperCase().replace(/[\s,]/g,'').match(/^([A-HJ-Z])([A-HJ-Z])(\d*)$/);if(!m)return null;
+  let l1=m[1].charCodeAt(0)-65,l2=m[2].charCodeAt(0)-65;if(l1>7)l1--;if(l2>7)l2--;
+  const e100=((l1-2)%5)*5+(l2%5),n100=(19-Math.floor(l1/5)*5)-Math.floor(l2/5),d=m[3];
+  if(d.length%2||d.length>10||e100<0||e100>6||n100<0||n100>12)return null;
+  const h=d.length/2,e=h?+(d.slice(0,h)+'00000').slice(0,5):0,n=h?+(d.slice(h)+'00000').slice(0,5):0,half=10**(5-h)/2;
+  return{E:e100*1e5+e+half,N:n100*1e5+n+half,digits:d.length};}
+function enToGrid(E,N){const e100=Math.floor(E/1e5),n100=Math.floor(N/1e5);if(e100<0||e100>6||n100<0||n100>12)return '';
+  let l1=(19-n100)-(19-n100)%5+Math.floor((e100+10)/5),l2=(19-n100)*5%25+e100%5;if(l1>7)l1++;if(l2>7)l2++;
+  const f=x=>String(Math.floor(x%1e5)).padStart(5,'0');return String.fromCharCode(l1+65,l2+65)+' '+f(E)+' '+f(N);}
+
+/* ---------- Position parsing ---------- */
+function comp(tok,isLon){const p=tok.trim().split(/\s+/).map(Number);if(p.some(isNaN)||!p.length||p.length>3)return NaN;
+  if(p.length===1){const ip=tok.trim().split('.')[0];if(ip.length>=(isLon?5:4)){const v=p[0],d=Math.floor(v/100);return d+(v-d*100)/60;}return p[0];}
+  return p[0]+p[1]/60+(p[2]||0)/3600;}
+function parsePos(raw){let s=(raw||'').trim();if(!s)return null;
+  const g=gridToEn(s);if(g){const w=enToWgs(g.E,g.N);return{...w,E:g.E,N:g.N,kind:'grid',digits:g.digits};}
+  s=s.toUpperCase().replace(/[°º'’′"”″]/g,' ').replace(/(\d)\s*(MIN|M)\b/g,'$1 ');
+  const nums=s.split(/[\s,;\/]+/).filter(Boolean);
+  if(/^[-\d.,\s;\/]+$/.test(s)&&nums.length===2){const a=+nums[0],b=+nums[1];if(isNaN(a)||isNaN(b))return null;
+    if(a>=1000&&b>=1000){if(a>700000||b>1300000)return null;const w=enToWgs(a,b);return{...w,E:a,N:b,kind:'en'};}
+    if(Math.abs(a)<=90&&Math.abs(b)<=180){const e=wgsToEn(a,b);return{lat:a,lon:b,E:e.E,N:e.N,kind:'ll'};}return null;}
+  let parts=[...s.matchAll(/([NSEW])\s*(\d[\d.\s]*)/g)].map(m=>[m[1],m[2]]);
+  const good=p=>p.length===2&&/[NS]/.test(p[0][0])!==/[NS]/.test(p[1][0]);
+  if(!good(parts))parts=[...s.matchAll(/(\d[\d.\s]*?)\s*([NSEW])/g)].map(m=>[m[2],m[1]]);
+  if(!good(parts))return null;
+  let lat,lon;for(const[h,v]of parts){if(h==='N'||h==='S'){lat=comp(v,false)*(h==='S'?-1:1);}else{lon=comp(v,true)*(h==='W'?-1:1);}}
+  if(isNaN(lat)||isNaN(lon)||Math.abs(lat)>90||Math.abs(lon)>180)return null;
+  const e=wgsToEn(lat,lon);return{lat,lon,E:e.E,N:e.N,kind:'ll'};}
+const ddm=(v,isLon)=>{const h=isLon?(v<0?'W':'E'):(v<0?'S':'N'),a=Math.abs(v),d=Math.floor(a),m=(a-d)*60;
+  return h+String(d).padStart(isLon?3:2,'0')+' '+m.toFixed(2).padStart(5,'0');};
+const inUK=p=>p&&p.E>=0&&p.E<=700000&&p.N>=0&&p.N<=1300000;
+function describe(p){if(!p)return '';const gr=inUK(p)?enToGrid(p.E,p.N):'outside National Grid';
+  return gr+'  ·  '+ddm(p.lat,false)+' '+ddm(p.lon,true)+'  ·  '+p.lat.toFixed(5)+', '+p.lon.toFixed(5)+(p.digits&&p.digits<8?'  ·  '+p.digits+'-figure ref, centre of square used':'');}
+
+/* ---------- Navigation maths ---------- */
+const R_NM=6371008.8/1852;
+function leg(a,b){const p1=a.lat*D,p2=b.lat*D,dl=(b.lon-a.lon)*D;
+  const h=Math.sin((p2-p1)/2)**2+Math.cos(p1)*Math.cos(p2)*Math.sin(dl/2)**2,dist=2*R_NM*Math.asin(Math.min(1,Math.sqrt(h)));
+  const brg=(Math.atan2(Math.sin(dl)*Math.cos(p2),Math.cos(p1)*Math.sin(p2)-Math.sin(p1)*Math.cos(p2)*Math.cos(dl))/D+360)%360;return{dist,brg};}
+function gs(trk,tas,wd,ws){if(!ws||isNaN(wd))return tas;const a=(wd-trk)*D,x=ws*Math.sin(a),hw=ws*Math.cos(a);if(Math.abs(x)>=tas)return NaN;
+  return tas*Math.cos(Math.asin(x/tas))-hw;}
+
+/* ---------- Night: sun position on this device (suncalc method, about 1 min) ---------- */
+const DAY=864e5,J1970=2440588,J2000=2451545,OBL=D*23.4397;
+function twilight(ms,lat,lon,def){const d=ms/DAY-.5+J1970-J2000,lw=-lon*D,phi=lat*D;
+  const n=Math.round(d-.0009-lw/(2*Math.PI)),ds=.0009+lw/(2*Math.PI)+n,M=D*(357.5291+.98560028*ds);
+  const L=M+D*(1.9148*Math.sin(M)+.02*Math.sin(2*M)+.0003*Math.sin(3*M))+D*102.9372+Math.PI,dec=Math.asin(Math.sin(OBL)*Math.sin(L));
+  const noon=J2000+ds+.0053*Math.sin(M)-.0069*Math.sin(2*L),h=(def==='civil'?-6:-.833)*D;
+  const cw=(Math.sin(h)-Math.sin(phi)*Math.sin(dec))/(Math.cos(phi)*Math.cos(dec));if(Math.abs(cw)>1)return null;
+  const set=J2000+.0009+(Math.acos(cw)+lw)/(2*Math.PI)+n+.0053*Math.sin(M)-.0069*Math.sin(2*L),rise=noon-(set-noon);
+  const toMs=j=>(j+.5-J1970)*DAY,off=def==='ss30'?18e5:0;return{start:toMs(set)+off,end:toMs(rise)-off,set:toMs(set),rise:toMs(rise)};}
+function sunDay(ms,lat,lon){const day=new Date(ms);day.setHours(12,0,0,0);return twilight(day.getTime(),lat,lon,'sun');}
+function nightAt(ms,lat,lon,def,warn=30){const day=new Date(ms);day.setHours(12,0,0,0);const t=twilight(day.getTime(),lat,lon,def),s=sunDay(ms,lat,lon);if(!t)return null;
+  return{night:ms>=t.start||ms<=t.end,start:t.start,end:t.end,rise:s&&s.rise,set:s&&s.set,soon:ms<t.start&&ms>t.end&&t.start-ms<=warn*6e4};}
+const hm=ms=>{const d=new Date(ms);return String(d.getHours()).padStart(2,'0')+':'+String(d.getMinutes()).padStart(2,'0');};
+function liftMs(v){if(!v)return null;const[h,m]=v.split(':').map(Number),d=new Date();d.setHours(h,m,0,0);return d.getTime();}
+
+/* ---------- State ---------- */
+const $=i=>document.getElementById(i),KEY='hems109sp.proforma.v1';
+let db={hospitals:[],settings:{}};
+const store={get(){try{return JSON.parse(localStorage.getItem(KEY)||'null')}catch(e){return null}},
+  set(v){try{localStorage.setItem(KEY,JSON.stringify(v));$('saveChip').textContent='Saved on this device';return true}catch(e){$('saveChip').textContent='Not saved: download a backup';return false}}};
+const setIds=['tas','allow','magVar','varEW','fob','burn','reserve','showN','windDir','windSpd','scene','lift','nightDef','nightSort','nightWarn'];
+const saved=store.get();if(saved&&Array.isArray(saved.hospitals))db=saved;
+for(const i of setIds)if(db.settings&&db.settings[i]!=null)$(i).value=db.settings[i];
+const save=()=>{db.settings={};for(const i of setIds)db.settings[i]=$(i).value;store.set(db);};
+const num=i=>{const v=parseFloat($(i).value);return isNaN(v)?null:v;};
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[c]);
+const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,7);
+const yn=v=>v==='Y'||v==='N'?`<span class="yn ${v}">${v==='Y'?'Yes':'No'}</span>`:'–';
+const mins=m=>{if(m==null||isNaN(m))return '–';const r=Math.ceil(m);return r>=60?Math.floor(r/60)+'h '+String(r%60).padStart(2,'0'):r+' min';};
+const clock=(base,m)=>{if(!base||m==null||isNaN(m))return '–';const[h,mm]=base.split(':').map(Number);const t=(h*60+mm+Math.ceil(m))%1440;return String(Math.floor(t/60)).padStart(2,'0')+':'+String(t%60).padStart(2,'0');};
+function cfg(){const tas=num('tas')||140,v=(num('magVar')||0)*($('varEW').value==='W'?1:-1);
+  return{tas,allow:num('allow')??0,var:v,wd:num('windDir'),ws:num('windSpd')||0,fob:num('fob'),burn:num('burn'),res:num('reserve'),lift:$('lift').value,ndef:$('nightDef').value,nsort:$('nightSort').value,warn:num('nightWarn')??30};}
+const trkTxt=(t,c)=>String(Math.round((t+c.var+360)%360)||360).padStart(3,'0')+(c.var?'°M':'°T');
+function plan(from,to,c,withAllow=true){const l=leg(from,to),g=gs(l.brg,c.tas,c.wd,c.ws),t=l.dist/g*60+(withAllow?c.allow:0);return{...l,gs:g,time:t};}
+
+/* ---------- Render proforma ---------- */
+function render(){const c=cfg(),sc=parsePos($('scene').value);
+  $('acChip').textContent='AW109SP · '+c.tas+' kt TAS';$('varChip').textContent=c.var?('Tracks °M · var '+Math.abs(c.var)+'°'+(c.var>0?'W':'E')):'Tracks °T';
+  const so=$('sceneOut');
+  if(!$('scene').value.trim()){so.innerHTML='<span class="note">Enter the scene as a grid ref (SU 4123 1123), eastings/northings (441230, 111230) or lat/long. The converted position shows here so you can check it.</span>';}
+  else if(!sc)so.innerHTML='<span class="bad">Position not recognised. Check the grid letters and that easting and northing have the same number of digits.</span>';
+  else{let sl='';const ss=sunDay(liftMs(c.lift)??Date.now(),sc.lat,sc.lon),nt=nightAt(liftMs(c.lift)??Date.now(),sc.lat,sc.lon,c.ndef,c.warn);
+    if(ss&&nt)sl=`<br><span class="sun">At scene: sunrise ${hm(ss.rise)} · sunset ${hm(ss.set)} · night from ${hm(nt.start)} to ${hm(nt.end)} (${$('nightDef').selectedOptions[0].textContent})</span>`;
+    so.innerHTML='<span class="ok">✓</span> '+esc(describe(sc))+sl;}
+  const fuelOn=c.burn!=null&&c.burn>0;
+  const rows=db.hospitals.map(h=>{const p=parsePos(h.loc),f=h.fuelLoc?parsePos(h.fuelLoc):null;let r={h,p,ok:!!(sc&&p)};
+    if(r.ok){Object.assign(r,plan(sc,p,c));if(f){r.fuel=plan(p,f,c);}
+      const lm=liftMs(c.lift);if(lm!=null&&!isNaN(r.time)){r.eta=lm+Math.ceil(r.time)*6e4;r.nt=nightAt(r.eta,p.lat,p.lon,c.ndef,c.warn);const nl=nightAt(lm,p.lat,p.lon,c.ndef,c.warn);
+        if(r.nt&&h.night!=='Y'){const dark=r.nt.night||(nl&&nl.night);
+          if(dark&&h.night==='N'){r.unfit=true;r.flag=`✖ Potentially not suitable: not night capable, ETA ${hm(r.eta)} is ${r.nt.night?'after':'near'} dark (night ${hm(r.nt.start)}–${hm(r.nt.end)})`;}
+          else if(dark){r.caution=true;r.flag=`⚠ Night capability not recorded: ETA ${hm(r.eta)} is at night`;}
+          else if(r.nt.soon){r.caution=true;r.flag=`⚠ Close to dark: ETA ${hm(r.eta)}, sunset ${hm(r.nt.set)}, night from ${hm(r.nt.start)}${h.night==='N'?'. Not night capable':''}`;}}
+        else if(r.nt&&r.nt.night&&h.night==='Y')r.nflag='☾ Night landing: site is night capable';}
+      if(fuelOn){r.used=r.time/60*c.burn;if(c.fob!=null){r.left=c.fob-r.used;if(r.fuel)r.leftF=r.left-r.fuel.time/60*c.burn;}}}
+    return r;});
+  const nsort=c.nsort!=='time';
+  rows.sort((a,b)=>(nsort?(a.unfit?1:0)-(b.unfit?1:0):0)||(a.ok?a.time:1e9)-(b.ok?b.time:1e9)||a.h.name.localeCompare(b.h.name));
+  const nc=$('nightChip');if(sc&&c.lift){const lm=liftMs(c.lift),t=nightAt(lm,sc.lat,sc.lon,c.ndef);
+    if(t){nc.hidden=false;nc.textContent=(t.night?'Night at lift · day from ':'Day at lift · night from ')+hm(t.night?(lm>t.end?t.end+DAY:t.end):t.start);}else nc.hidden=true;}else nc.hidden=true;
+  const n=+$('showN').value,shown=rows.slice(0,n);
+  if(!db.hospitals.length){$('tableWrap').innerHTML='<div class="empty"><h2>No hospitals yet</h2><p>Add each receiving hospital once, with its pad position and pad details. They are saved on this device and sorted by flight time for every incident.</p><button class="p" type="button" data-act="add">Add hospital</button></div>';$('method').textContent='';return;}
+  const nightNote=r=>!r.nt?'':`<br><span class="sun">Sunset ${hm(r.nt.set)}</span><br><span class="sun">Sunset +15 ${hm(r.nt.set+9e5)}</span>`;
+  const resCls=v=>v==null?'':(c.res!=null&&v<c.res?'bad':'ok');
+  const head=`<thead><tr><th rowspan="2">Hospital</th><th rowspan="2">Dist nm</th><th rowspan="2">Track</th><th rowspan="2">Flight time</th><th rowspan="2">ETA</th><th rowspan="2">Total pads</th><th colspan="3">Primary pad(s)?</th><th rowspan="2">Secondary pad(s)? (yes/no)</th><th rowspan="2">Night capable</th><th rowspan="2">Nearest fuel</th>${fuelOn?'<th rowspan="2">Fuel at hosp kg</th>':''}<th rowspan="2" class="ed"><span hidden>Edit</span></th></tr><tr><th>Yes/no</th><th>Trolley push</th><th>Ambulance transfer</th></tr></thead>`;
+  const body=shown.map((r,i)=>{const h=r.h;
+    const fu=esc(h.fuel||'')+(r.fuel?`<br><span class="num">${r.fuel.dist.toFixed(1)} nm ${trkTxt(r.fuel.brg,c)} · ${mins(r.fuel.time)}</span>`:'')+(r.leftF!=null?`<br><span class="${resCls(r.leftF)} num">${Math.round(r.leftF)} kg on arrival</span>`:'');
+    return `<tr class="${i===0&&r.ok&&!r.unfit&&!r.caution?'first':''}${r.unfit?' unfit':''}${r.caution?' caution':''}">
+      <td class="h" data-lab="Hospital">${esc(h.name)}<small>${r.p?esc(inUK(r.p)?enToGrid(r.p.E,r.p.N):ddm(r.p.lat)+' '+ddm(r.p.lon,true)):'<span class="bad">check pad location</span>'}${h.notes?' · '+esc(h.notes):''}</small>${r.flag?`<span class="flag ${r.unfit?'x':'w'}" role="alert">${esc(r.flag)}</span>`:''}${r.nflag?`<span class="flag n">${esc(r.nflag)}</span>`:''}</td>
+      <td class="num" data-lab="Dist nm">${r.ok?r.dist.toFixed(1):'–'}</td>
+      <td class="num" data-lab="Track">${r.ok?trkTxt(r.brg,c):'–'}</td>
+      <td class="num ft" data-lab="Flight time">${r.ok?(isNaN(r.time)?'<span class="bad">wind &gt; TAS</span>':mins(r.time)):'–'}</td>
+      <td class="num" data-lab="ETA">${r.ok&&r.eta?hm(r.eta):'–'}</td>
+      <td class="num" data-lab="Total pads">${esc(h.pads??'')||'–'}</td>
+      <td data-lab="Primary pad">${yn(h.primary)}</td><td data-lab="Trolley push">${yn(h.trolley)}</td><td data-lab="Ambulance transfer">${yn(h.amb)}</td>
+      <td data-lab="Secondary pad(s)">${yn(h.secondary)}</td>
+      <td data-lab="Night capable">${r.unfit?'<span class="yn N">✖ No</span>':r.caution?(h.night==='N'?'<span class="yn N">⚠ No</span>':h.night?yn(h.night):'<span class="yn N">⚠ –</span>'):yn(h.night)}${nightNote(r)}</td>
+      <td class="fu" data-lab="Nearest fuel">${fu||'–'}</td>
+      ${fuelOn?`<td class="num" data-lab="Fuel at hosp">${r.ok?(r.left!=null?`<span class="${resCls(r.left)}">${Math.round(r.left)}</span>`:Math.round(r.used)+' used'):'–'}</td>`:''}
+      <td class="ed" data-lab=""><button class="e" type="button" data-edit="${esc(h.id)}">Edit</button></td></tr>`;}).join('');
+  $('tableWrap').innerHTML=`<div class="scroll"><table class="pf stack">${head}<tbody>${body}</tbody></table></div>`;
+  const more=rows.length-shown.length;
+  $('method').textContent=(sc&&rows.some(r=>r.unfit)?(nsort?'✖ Sites not night capable with an ETA at night are highlighted red and listed last. ':'✖ Sites not night capable with an ETA at night are highlighted red. '):'')+(sc&&rows.some(r=>r.caution)?`⚠ Amber: ETA within ${c.warn} min of night, or night capability not recorded. `:'')+(sc?`Flight time = distance ÷ groundspeed at ${c.tas} kt TAS${c.ws?`, wind ${c.wd??'?'}°/${c.ws} kt`:', nil wind'}, plus ${c.allow} min approach. `:'Enter the scene to calculate. ')+(more>0?`${more} more hospital${more>1?'s':''} not shown.`:'');
+}
+document.addEventListener('click',e=>{const t=e.target.closest('[data-edit],[data-act]');if(!t)return;if(t.dataset.act==='add')openDlg();else openDlg(t.dataset.edit);});
+
+/* ---------- Point to point ---------- */
+function pp(){const c=cfg(),a=$('ppFrom').value.trim()?parsePos($('ppFrom').value):parsePos($('scene').value),b=parsePos($('ppTo').value),o=$('ppOut');
+  if(!$('ppTo').value.trim()){o.textContent='';return;}
+  if(!a||!b){o.innerHTML='<span class="bad">Check both positions</span>';return;}
+  const r=plan(a,b,c,false);o.innerHTML=`${r.dist.toFixed(1)} nm · ${trkTxt(r.brg,c)} · ${isNaN(r.time)?'wind > TAS':mins(r.time)} <span class="note">(GS ${Math.round(r.gs)} kt, no approach allowance)</span><div class="note">To: ${esc(describe(b))}</div>`;}
+
+/* ---------- Dialog ---------- */
+const dlg=$('dlg'),F={name:'fName',loc:'fLoc',pads:'fPads',primary:'fPrim',trolley:'fTrol',amb:'fAmb',secondary:'fSec',night:'fNight',fuel:'fFuel',fuelLoc:'fFuelLoc',notes:'fNotes'};
+let editing=null;
+function openDlg(id){editing=id||null;const h=db.hospitals.find(x=>x.id===id)||{};for(const k in F)$(F[k]).value=h[k]??'';
+  $('dlgTitle').textContent=id?'Edit hospital':'Add hospital';$('delBtn').hidden=!id;locOut();
+  try{dlg.showModal()}catch(e){dlg.setAttribute('open','')}setTimeout(()=>$('fName').focus(),30);}
+function locOut(){const v=$('fLoc').value.trim(),p=parsePos(v);$('fLocOut').innerHTML=!v?'':p?'<span class="ok">✓</span> '+esc(describe(p)):'<span class="bad">Position not recognised</span>';}
+$('fLoc').addEventListener('input',locOut);
+$('hForm').addEventListener('submit',e=>{e.preventDefault();const h={id:editing||uid()};for(const k in F)h[k]=$(F[k]).value.trim();
+  if(!h.name)return;const i=db.hospitals.findIndex(x=>x.id===h.id);if(i>=0)db.hospitals[i]=h;else db.hospitals.push(h);save();dlg.close();render();});
+$('cancelBtn').onclick=()=>dlg.close();
+let delArm=0;$('delBtn').onclick=()=>{if(!delArm){delArm=1;$('delBtn').textContent='Tap again to delete';setTimeout(()=>{delArm=0;$('delBtn').textContent='Delete'},3000);return;}
+  delArm=0;$('delBtn').textContent='Delete';db.hospitals=db.hospitals.filter(x=>x.id!==editing);save();dlg.close();render();};
+
+/* ---------- Import / export ---------- */
+const msg=t=>$('dataMsg').textContent=t;
+const backup=()=>JSON.stringify({app:'HEMS hospital proforma',version:1,exported:new Date().toString(),hospitals:db.hospitals,settings:db.settings},null,1);
+$('expBtn').onclick=()=>{try{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([backup()],{type:'application/json'}));a.download='hems-hospitals-backup.json';document.body.appendChild(a);a.click();a.remove();msg('Backup downloaded. If nothing downloaded, use Copy backup and paste it into a text file.');}catch(e){msg('Download blocked here. Use Copy backup instead.');}};
+$('copyBtn').onclick=async()=>{try{await navigator.clipboard.writeText(backup());msg('Backup copied. Paste it into a text file and keep it with the app.');}catch(e){$('imp').hidden=false;$('impText').value=backup();$('impText').select();msg('Copy blocked here: the backup is selected in the box below, copy it from there.');}};
+$('impToggle').onclick=()=>{$('imp').hidden=!$('imp').hidden;};
+$('impFile').onchange=async e=>{const f=e.target.files[0];if(f)$('impText').value=await f.text();};
+function csvRows(t){const out=[];let row=[],cur='',q=false;for(let i=0;i<t.length;i++){const ch=t[i];
+  if(q){if(ch==='"'&&t[i+1]==='"'){cur+='"';i++;}else if(ch==='"')q=false;else cur+=ch;}
+  else if(ch==='"')q=true;else if(ch===','){row.push(cur);cur='';}else if(ch==='\n'||ch==='\r'){if(ch==='\r'&&t[i+1]==='\n')i++;row.push(cur);out.push(row);row=[];cur='';}else cur+=ch;}
+  if(cur||row.length){row.push(cur);out.push(row);}return out.filter(r=>r.some(x=>x.trim()));}
+const ynN=v=>{v=String(v??'').trim().toUpperCase();return v.startsWith('Y')?'Y':v.startsWith('N')?'N':'';};
+$('impBtn').onclick=()=>{const t=$('impText').value.trim();if(!t){msg('Nothing to import.');return;}let list=[];
+  try{if(t[0]==='{'||t[0]==='['){const j=JSON.parse(t);list=Array.isArray(j)?j:j.hospitals||[];}
+    else{const r=csvRows(t),hd=r.shift().map(x=>x.trim().toLowerCase().replace(/[^a-z]/g,''));
+      const col=(...n)=>hd.findIndex(x=>n.includes(x));
+      const ix={name:col('name','hospital'),loc:col('location','loc','pad','padlocation','gridref','grid'),pads:col('pads','totalpads'),primary:col('primary','primarypad','primarypads'),trolley:col('trolley','trolleypush'),amb:col('ambulance','ambulancetransfer','amb'),secondary:col('secondary','secondarypad','secondarypads'),night:col('night','nightcapable','nightcap'),fuel:col('fuel','nearestfuel'),fuelLoc:col('fuellocation','fuelloc'),notes:col('notes')};
+      list=r.map(x=>{const h={};for(const k in ix)h[k]=ix[k]>=0?(x[ix[k]]||'').trim():'';return h;});}
+  }catch(e){msg('Could not read that. Check it is a backup file or CSV with a header row.');return;}
+  let added=0,bad=0;for(const h of list){if(!h||!h.name)continue;const r={id:uid()};for(const k in F)r[k]=String(h[k]??'').trim();
+    for(const k of['primary','trolley','amb','secondary','night'])r[k]=ynN(r[k]);if(!parsePos(r.loc))bad++;db.hospitals.push(r);added++;}
+  save();render();msg(`Imported ${added} hospital${added===1?'':'s'}.`+(bad?` ${bad} need their pad location checked (marked in red).`:''));};
+let wipeArm=0;$('wipeBtn').onclick=()=>{if(!wipeArm){wipeArm=1;$('wipeBtn').textContent='Tap again to delete all';setTimeout(()=>{wipeArm=0;$('wipeBtn').textContent='Delete all hospitals'},3000);return;}
+  db.hospitals=[];wipeArm=0;$('wipeBtn').textContent='Delete all hospitals';save();render();msg('All hospitals deleted.');};
+$('demoBtn').onclick=()=>{const demo=[
+  ['Demo General (fictional)','SU 4200 1300',2,'Y','N','Y','Y','Demo Airfield','SU 4400 1800','Y'],
+  ['Demo Royal (fictional)','SU 9000 0800',1,'Y','Y','N','N','Demo Airfield','SU 4400 1800','N'],
+  ['Demo Infirmary (fictional)','ST 5900 7300',2,'Y','N','Y','Y','Demo Field','ST 5100 6500','Y'],
+  ['Demo County (fictional)','SZ 0900 9400',1,'N','N','Y','Y','Demo Airfield','SU 4400 1800','N']];
+  for(const d of demo)db.hospitals.push({id:uid(),name:d[0],loc:d[1],pads:String(d[2]),primary:d[3],trolley:d[4],amb:d[5],secondary:d[6],fuel:d[7],fuelLoc:d[8],night:d[9],notes:'Demo row, delete before use'});
+  save();render();msg('Four fictional demo rows added. Delete them before real use.');};
+
+/* ---------- Wiring ---------- */
+const pad=n=>String(n).padStart(2,'0');
+$('nowBtn').onclick=()=>{const d=new Date();$('lift').value=pad(d.getHours())+':'+pad(d.getMinutes());save();render();};
+if(!$('lift').value){const d=new Date();$('lift').value=pad(d.getHours())+':'+pad(d.getMinutes());}
+$('addBtn').onclick=()=>openDlg();
+$('printBtn').onclick=()=>{try{window.print();}catch(e){}};
+for(const i of setIds)$(i).addEventListener('input',()=>{save();render();pp();});
+for(const i of['ppFrom','ppTo'])$(i).addEventListener('input',pp);
+render();pp();
+}
+</script>
+<script type="module">const h=self.claude?.hot,$=i=>document.getElementById(i),v=e=>/checkbox|radio/.test(e.type)?e.checked:e.value,was={},t={},L=new Promise(r=>addEventListener('DOMContentLoaded',r)).then(()=>document.querySelectorAll('input,textarea,select').forEach(e=>{if(/^[cr]|-o/.test(e.type)||!/[^a-z](file|select-m.*|pass(wd|words?|code|phrase|port)?|pwd|[a-z]*(secret|token)|(api|private)[\W_]*keys?|cc(n.*)?|(credit|debit)?card(n.*)?|cv[vc]|security[\W_]*(code|num.*)|ssn|iban|pin(code)?|t?otp|(account|routing)[\W_]*n(um(ber)?|o)|one-time)[^a-z]/i.test(['',e.type,e.id,e.name,e.autocomplete,e.ariaLabel,e.placeholder,e.labels?.[0]?.textContent,''].join().replace(/[A-Z]+/g,c=>' '+c)))was[e.id]=v(e)}));let n=0;for(const x of['keydown','pointerdown'])addEventListener(x,e=>e.isTrusted&&(n=0),true);addEventListener('input',e=>{t[e.target.id]=1;h?.snapshot(()=>({_:Object.keys(t).filter(i=>i in was&&$(i)).map(i=>[i,was[i],v($(i))]),n:n+1}))},true);h?.ready(async d=>{await L;if((n=d.n|0)<9)d._?.forEach(([i,a,b])=>{const e=$(i),c=e&&v(e);if(e&&was[i]===a&&c!==b)if(b===!!b)e.click();else if(e.value=b,e.value!==b)e.value=c;else for(const x of['input','change'])e.dispatchEvent(new Event(x,{bubbles:true}))})})</script>
+<script>
+if('serviceWorker' in navigator&&(location.protocol==='https:'||location.hostname==='localhost')){
+  navigator.serviceWorker.register('sw.js').then(()=>navigator.serviceWorker.ready).then(()=>{const c=document.getElementById('offChip');if(c)c.hidden=false;}).catch(()=>{});
+}
+try{navigator.storage&&navigator.storage.persist&&navigator.storage.persist();}catch(e){}
+</script>
+</body>
+</html>
